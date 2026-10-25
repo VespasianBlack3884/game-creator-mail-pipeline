@@ -1,0 +1,21 @@
+{
+  "name": "game-creator-mail-pipeline",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/moderation_mail_service.ts",
+    "start": "tsx src/moderation_mail_service.ts",
+    "rotate-dkim": "tsx src/rotate_creator_dkim.ts",
+    "test": "tsx --test test/moderation_notice.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
