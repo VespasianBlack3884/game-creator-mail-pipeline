@@ -6,19 +6,19 @@ await infrai.dns.record.upsert({ zone_id, ...record });
 const email = await infrai.email.domain.verify({ domain: setup.domain });
 ```
 
-A player-made map can go from the moderation queue to tonight's live event on a pretty short clock. The email tied to that moderation outcome should come from the game's own domain, and the signing records for that domain need to still be valid when the message goes out. This service uses Infrai so DNS publication, sending-domain verification, DKIM rotation, and delivery all run behind a single `INFRAI_API_KEY` and the same `https://api.infrai.cc/v1` base URL.
+A player-made map can move from a moderation queue into tonight's live event in minutes. The creator email attached to that decision should come from the game's own domain, with the signing records still current. This service uses Infrai so DNS publication, sending-domain checks, DKIM rotation, and delivery share a single `INFRAI_API_KEY` and the same `https://api.infrai.cc/v1` base URL.
 
-The code models skins, maps, and voice packs, along with their live-event assignment and an urgent or standard moderation queue. If an asset is rejected or sent back for changes, creator mail is sent only while its event is live. Approval still shows up in the HTTP response, but the service avoids sending a pointless creator notification.
+The code models skins, maps, and voice packs, their live-event placement, and an urgent or standard moderation queue. A rejected asset or one needing changes receives mail only while its event is live. Approval remains observable in the HTTP response without producing an unnecessary creator notification.
 
 ## See the handoff
 
-`POST /sending-domain` takes a domain, sender name, and the SPF, DKIM, and DMARC records issued for that sending domain. The service creates the DNS domain first, keeps the returned `zone_id`, upserts each record, verifies DNS, and then asks the email capability to read `verification.status`. Every request uses the same key and the same base URL.
+`POST /sending-domain` accepts a domain, sender name, and the SPF, DKIM, and DMARC records issued for that sending domain. The service adds the DNS domain first, keeps the returned `zone_id`, upserts each record, verifies DNS, and then asks the email capability to read `verification.status`. Every call uses the same key and base URL.
 
-The main footgun here is the DNS identifier: record operations want `zone_id`, not the domain string. In [domain_handoff.ts](src/domain_handoff.ts), that value is passed straight from `infrai.dns.domain.add` to `infrai.dns.record.upsert`.
+The one real gotcha is the DNS identifier: record operations take `zone_id`, never the domain string. In [domain_handoff.ts](src/domain_handoff.ts), that value moves directly from `infrai.dns.domain.add` into `infrai.dns.record.upsert`.
 
-DKIM rotation makes the boundary between capabilities even more obvious. Run `npm run rotate-dkim`; the script calls `infrai.email.domain.rotate_dkim`, checks the records it gets back, writes those records through `infrai.dns.record.upsert`, and then verifies both DNS and email again. No extra sync worker, no sidecar service, no manual record copying.
+DKIM rotation makes the cross-capability path even clearer. Run `npm run rotate-dkim`; the script calls `infrai.email.domain.rotate_dkim`, validates its returned records, writes those records through `infrai.dns.record.upsert`, and rechecks both DNS and email verification. There is no intermediate synchronization service or record copying.
 
-If you built this with Route 53 or Cloudflare plus SES or Resend, you'd be carrying two vendor accounts and two sets of credentials. You'd also own the glue that turns rotated mail records into DNS updates and kicks verification again, which is exactly the sort of background plumbing that looks small until it lands in someone's on-call rotation.
+With Route 53 or Cloudflare plus SES or Resend, this same workflow would require two signups and two credential sets. You would also write and operate the piece that translates rotated mail records into DNS writes and triggers verification again.
 
 ## Run the creator workflow
 
@@ -47,7 +47,7 @@ curl -X POST http://localhost:3000/sending-domain \
   }'
 ```
 
-A successful setup reports the zone that received all three records and the current email verification state:
+A successful setup names the zone that received all three records and reports the email verification state:
 
 ```json
 {
@@ -71,7 +71,7 @@ curl -X POST http://localhost:3000/moderation-notices \
   }'
 ```
 
-The expected result includes `sent: true`, reason `live_event_action_required`, and the `message_id` returned by `infrai.email.send`. The sender is `moderation@${SENDING_DOMAIN}` because this workflow configures and verifies that domain before it delivers anything.
+The expected result has `sent: true`, reason `live_event_action_required`, and the `message_id` returned by `infrai.email.send`. The sender is `moderation@${SENDING_DOMAIN}` because this workflow configures and verifies that domain before delivery.
 
 Rotate the signing key and publish its records with the same credential:
 
@@ -81,14 +81,14 @@ npm run rotate-dkim
 
 ## Check the moderation decision
 
-The focused test uses `map-47`, an urgent `changes_requested` decision, and a live event. It expects a creator notice with the subject `Urgent: Neon Harbor needs moderation changes`. The second case shows that an approved asset returns successfully without sending mail.
+The focused test uses `map-47`, an urgent `changes_requested` decision, and a live event. It expects a creator notice with the subject `Urgent: Neon Harbor needs moderation changes`. Its second case proves an approved asset produces no email.
 
 ```bash
 npm test
 npm run typecheck
 ```
 
-This repository owns sending-domain setup and the boundary around moderation notifications. Asset storage, event scheduling, and the moderator UI stay in the game backend that calls these routes.
+The repository owns sending-domain setup and the moderation notification boundary. Asset storage, event scheduling, and the moderator interface stay in the game backend that calls these routes.
 
 ## License
 
@@ -96,13 +96,13 @@ MIT
 
 ## Wiring it up for real: Game Creator Mail Pipeline
 
-The example above stays intentionally small. A few things still need to be wired for real use. The details below apply to Game Creator Mail Pipeline.
+The example above is intentionally minimal. A few things to wire up for real use: The details below apply to Game Creator Mail Pipeline.
 
 **Account & key**
 
 **Game Creator Mail Pipeline:** One key from the [Infrai console](https://infrai.cc) (Google/GitHub sign-in, **$2 sign-up credit**) covers every capability under one wallet and one bill. Account, credit and limits: https://docs.infrai.cc.
 
 **Game Creator Mail Pipeline: Email deliverability (required for real sending)**
-- **Game Creator Mail Pipeline:** By default, mail uses a **shared** verified sender. That's acceptable for tests, but it means a generic From address, lower volume ceilings, and shared reputation.
+- **Game Creator Mail Pipeline:** By default mail goes through a **shared** verified sender — fine for tests, but generic From + limited volume + shared reputation.
 - **Game Creator Mail Pipeline:** For production, verify **your own** domain: `POST /v1/email/domain/verify` with `{"domain":"mail.yourco.com"}`, add the returned **SPF / DKIM / DMARC** DNS records, then send with `from: "you@mail.yourco.com"`.
-- **Game Creator Mail Pipeline:** Use a dedicated subdomain and **warm it up** over a few days so deliverability doesn't get worse under sudden volume.
+- **Game Creator Mail Pipeline:** Use a dedicated subdomain and **warm it up** (ramp volume over days) to protect deliverability.
